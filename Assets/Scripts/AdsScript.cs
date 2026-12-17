@@ -23,7 +23,7 @@ public class AdsManager : MonoBehaviour
     private const string AD_UNIT_ID = "unexpected";
 #endif
 
-
+    /*
     void Awake()
     {
         MobileAds.Initialize((InitializationStatus initstatus) =>
@@ -36,50 +36,108 @@ public class AdsManager : MonoBehaviour
 
             Debug.Log("Google Mobile Ads initialization complete.");
 
-         
+            // Ein neues Ads wird erstellt mit den angegebenen Parameter
+            bannerView = new BannerView(AD_UNIT_ID, adSize, AdPosition.Top);
         });
 
-        // Ein neues Ads wird erstellt mit den angegebenen Parameter
-        bannerView = new BannerView(AD_UNIT_ID, adSize, AdPosition.Top);
+        
     }
+    */
+    private static bool _isInitialized = false;
 
 
-    
     void Start()
-    {
-        Einwilligung();
-
-        if (ConsentInformation.CanRequestAds())
-        {
-            // AdRequest um den Ad anzuzeigen
-            AdRequest request = new AdRequest();
-            bannerView.LoadAd(request);
-
-        }
-
+    {   
+        // Damit Ads auch Scenen übergreifend funktionieren
+        MobileAdsEventExecutor.Initialize();
+        
+        // Bringt Einwilligung auf den aktuellsten Zustand
         UpdatePrivacyButton();
 
+        // Wenn eingewilligt wurde zeige Ads
+        if (ConsentInformation.CanRequestAds())
+        {
+            
+            InitializeAds();
+        }
+
+        Consent();
+        
+
     }
 
-
-    void Einwilligung()
+    void InitializeAds()
     {
-        // Create a ConsentRequestParameters object.
+        if (_isInitialized) 
+        {
+            return;
+        }
+
+        _isInitialized = true;
+
+        MobileAds.Initialize((InitializationStatus initstatus) =>
+        {
+            MobileAdsEventExecutor.ExecuteInUpdate(() =>
+            {
+                if (initstatus == null)
+                {
+                    Debug.LogError("Google Mobile Ads initialization failed.");
+                    return;
+                }
+
+                Debug.Log("Google Mobile Ads initialization complete.");
+
+                // Ein neues Ads wird erstellt mit den angegebenen Parameter
+                bannerView = new BannerView(AD_UNIT_ID, adSize, AdPosition.Top);
+                AdRequest request = new AdRequest();
+                bannerView.LoadAd(request);
+            });
+            
+            
+
+        });
+        
+
+    }
+
+    void Consent()
+    {
+        // Erstellen eines Einwilligungs Parameters
         ConsentRequestParameters requestParameters = new ConsentRequestParameters();
 
-        // Request an update of the user's consent information.
+        // Setzen das Handy auf EU da wir nicht die Geolocation des Handys abfragen 
+        requestParameters.ConsentDebugSettings = new ConsentDebugSettings
+        {
+            DebugGeography = DebugGeography.EEA,
+            TestDeviceHashedIds = new List<string> { "728B22EDAA2EE0CA25285886E51D0ED7" } 
+        };
+
+        // Anfrage an Aktualisierungn der Einwilligungserklärung 
         ConsentInformation.Update(requestParameters, (FormError error) => {
 
-
-            // Laden des Formulars für die Einwilligung wenn nötig
-            ConsentForm.LoadAndShowConsentFormIfRequired((FormError formError) =>
+            MobileAdsEventExecutor.ExecuteInUpdate(() =>
             {
-                if (formError != null)
+                if (error != null)
                 {
-                    // Consent gathering failed.
-                    Debug.LogError("Error loading/showing consent form: " + formError.Message);
+                    OnConsentFinished();
+                    return;
                 }
+                // Laden des Formulars für die Einwilligung wenn nötig
+                ConsentForm.LoadAndShowConsentFormIfRequired((FormError formError) =>
+                {
+                    MobileAdsEventExecutor.ExecuteInUpdate(() =>
+                    {
+                        // Einwilligungserlaubnis gescheitert
+                        if (formError != null)
+                        {
+                            Debug.LogError("Error loading/showing consent form: " + formError.Message);
+                        }
+                        OnConsentFinished();
+                    });
+
+                });
             });
+
         });
 
 
@@ -87,17 +145,30 @@ public class AdsManager : MonoBehaviour
 
     }
 
+    void OnConsentFinished() 
+    {
+        UpdatePrivacyButton();
+
+        if (ConsentInformation.CanRequestAds())
+        {
+            InitializeAds();
+        }
+    }
+
+
+    // Einwilligung-Button zeigen wenn notwendig
     void UpdatePrivacyButton()
     {
         if (privacyButton != null)
         {
-            // Enable the button only if a privacy options entry point is required.
+            // Aktiviert Button wenn keine Einwilligungsmeinung vorhanden ist
             privacyButton.interactable =
                 ConsentInformation.PrivacyOptionsRequirementStatus == PrivacyOptionsRequirementStatus.Required;
         }
     }
 
 
+    // Button gibt einem nochmal die Möglichkeit seine Meinung zu ändern
     public void ShowPrivacyOptionsForm()
     {
         ConsentForm.ShowPrivacyOptionsForm((FormError showError) =>
@@ -109,5 +180,10 @@ public class AdsManager : MonoBehaviour
         });
     }
 
+    public void ResetPrivacyOptions()
+    {
+        ConsentInformation.Reset();
+        Consent();
+    }
 
 }
